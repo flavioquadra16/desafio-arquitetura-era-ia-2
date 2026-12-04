@@ -99,7 +99,11 @@ O relatório da suíte é um JSON `{"generated_at", "items": [{"id", "kind", "in
 
 O workflow [`.github/workflows/gate.yml`](.github/workflows/gate.yml) sobe o compose e roda o gate em todo push e pull request.
 
-Execução aprovada na main e execução reprovada de propósito (PR que desfaz a correção do INC-01) entram aqui depois do push do fork. O workflow já está em `.github/workflows/gate.yml`. Este ambiente não tem `gh` autenticado, então os links ainda não existem.
+Execução aprovada na main: https://github.com/flavioquadra16/desafio-arquitetura-era-ia-2/actions/runs/47243215639
+
+Execução reprovada de propósito, no PR que desfaz a correção do INC-01: https://github.com/flavioquadra16/desafio-arquitetura-era-ia-2/actions/runs/47243314473
+
+O PR é https://github.com/flavioquadra16/desafio-arquitetura-era-ia-2/pull/1 e não deve ser mergeado. O gate dessa execução reprova só `inc01-vr-boreal-depois-da-estrela`.
 
 ## Mapa de decisões
 
