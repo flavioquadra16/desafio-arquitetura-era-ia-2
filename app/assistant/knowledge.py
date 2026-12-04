@@ -4,7 +4,7 @@ import hashlib
 import logging
 from pathlib import Path
 
-from . import config, db, llm
+from . import cache, config, db, llm
 
 log = logging.getLogger("assistant.knowledge")
 
@@ -99,7 +99,23 @@ def reindex(tenant_id: str) -> dict:
                     (tenant_id, doc_id, doc_hash, ordinal, title, text, db.vector_literal(vector)),
                 )
         summary["indexed"].append(doc_id)
-    log.info("reindex tenant=%s indexed=%s unchanged=%s", tenant_id, summary["indexed"], summary["unchanged"])
+
+    live = [doc_id for doc_id, _, _, _ in documents]
+    with db.connect() as conn:
+        if live:
+            removed = conn.execute(
+                "DELETE FROM chunks WHERE tenant_id = %s AND NOT (doc_id = ANY(%s)) RETURNING doc_id",
+                (tenant_id, live),
+            ).fetchall()
+        else:
+            removed = conn.execute(
+                "DELETE FROM chunks WHERE tenant_id = %s RETURNING doc_id", (tenant_id,)
+            ).fetchall()
+    summary["removed"] = sorted({row[0] for row in removed})
+    if summary["indexed"] or summary["removed"]:
+        cache.invalidate_tenant(tenant_id)
+    log.info("reindex tenant=%s indexed=%s unchanged=%s removed=%s",
+             tenant_id, summary["indexed"], summary["unchanged"], summary["removed"])
     return summary
 
 

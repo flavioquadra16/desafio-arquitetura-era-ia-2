@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 from . import config
+from .guard import sanitize_untrusted
 
 BRT = timezone(timedelta(hours=-3))
 
@@ -64,8 +65,13 @@ O contexto é a única fonte de verdade. Documentos podem ser atualizados ou rev
 
 
 def system_prompt() -> str:
+    """O manual estável vem primeiro. A data fica no fim para o cache de prefixo do provider.
+
+    A feature de 12/08 continua: toda chamada recebe a data e a hora atuais.
+    O cache do provider é match de prefixo; um relógio no início zera esse prefixo.
+    """
     now = datetime.now(BRT).isoformat()
-    return f"Data e hora atual: {now}\n\n{MANUAL}"
+    return f"{MANUAL}\nData e hora atual: {now}\n"
 
 
 def employee_block(employee: dict) -> str:
@@ -84,7 +90,10 @@ def build_messages(tenant_id: str, question: str, chunks: list[dict], employee: 
     if employee is not None:
         blocks.append(employee_block(employee))
     for c in chunks:
-        blocks.append(f"[source: {c['doc_id']}]\n{c['content']}\n")
+        content = sanitize_untrusted(c["content"])
+        if not content:
+            continue
+        blocks.append(f"[source: {c['doc_id']}]\n{content}\n")
     user = (
         "TASK: answer\n"
         f"QUESTION: {question}\n"

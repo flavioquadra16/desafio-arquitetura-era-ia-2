@@ -1,5 +1,8 @@
 # Changelog do assistente
 
+## 2026-12-03
+- Cache de respostas passa a incluir a empresa e deixa de guardar pergunta pessoal. Reindexação remove chunks de documento revogado e invalida o cache da empresa. A data e a hora ficam no fim do system prompt. Documento da base é tratado como dado, com filtro na saída. Traces saem pelo Collector; conteúdo só em development.
+
 ## 2026-08-12
 - O assistente passa a receber a data e a hora atuais no início das instruções do modelo. Pedido do produto: responder perguntas que dependem do dia, como prazos de solicitação de férias.
 

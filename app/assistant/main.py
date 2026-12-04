@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Header, HTTPException
 
-from . import cache, db, hr, knowledge, llm, retrieval, telemetry
+from . import cache, config, db, hr, knowledge, llm, retrieval, telemetry
+from .guard import NOT_FOUND, release_answer
 from .prompt import build_messages
 from .schemas import AskRequest, AskResponse, DocumentRequest
 
@@ -52,45 +53,72 @@ def ask(body: AskRequest,
         x_employee_id: str | None = Header(default=None)):
     tenant_id = require_tenant(x_tenant_id)
     question = body.question
+    personal = bool(x_employee_id) and hr.is_personal(question)
+    capture = config.APP_ENV == "development"
 
     with telemetry.tracer.start_as_current_span("ask") as span:
         span.set_attribute("app.tenant_id", tenant_id)
         span.set_attribute("app.employee_id", x_employee_id or "")
-        span.set_attribute("app.question", question)
+        if capture:
+            span.set_attribute("app.question", question)
 
-        cached = cache.get_exact(question)
+        with telemetry.tracer.start_as_current_span("cache.lookup") as cache_span:
+            cached = None
+            embedding = None
+            hit_exact = False
+            cache_span.set_attribute("app.cache.reusable", not personal)
+            if not personal:
+                cached = cache.get_exact(tenant_id, question)
+                if cached is not None:
+                    hit_exact = True
+                    cache_span.set_attribute("app.cache.hit", "exact")
+                else:
+                    embedding = llm.embed([question])[0]
+                    semantic = cache.get_semantic(tenant_id, embedding)
+                    if semantic is not None:
+                        cached, similarity = semantic
+                        cache_span.set_attribute("app.cache.hit", "semantic")
+                        cache_span.set_attribute("app.semantic_similarity", similarity)
+            if cached is None:
+                cache_span.set_attribute("app.cache.hit", "miss")
+                if embedding is None:
+                    embedding = llm.embed([question])[0]
+
         if cached is not None:
-            span.set_attribute("app.origin", "exact_cache")
-            return {**cached, "origin": "exact_cache"}
+            origin = "exact_cache" if hit_exact else "semantic_cache"
+            span.set_attribute("app.origin", origin)
+            return {**cached, "origin": origin}
 
-        embedding = llm.embed([question])[0]
-        semantic = cache.get_semantic(embedding)
-        if semantic is not None:
-            response, similarity = semantic
-            span.set_attribute("app.origin", "semantic_cache")
-            span.set_attribute("app.semantic_similarity", similarity)
-            return {**response, "origin": "semantic_cache"}
-
-        employee = None
-        if x_employee_id and hr.is_personal(question):
-            employee = hr.get_employee(tenant_id, x_employee_id)
-        chunks = retrieval.search(tenant_id, embedding)
+        employee = hr.get_employee(tenant_id, x_employee_id) if personal else None
+        with telemetry.tracer.start_as_current_span("retrieval.search"):
+            chunks = retrieval.search(tenant_id, embedding)
         messages = build_messages(tenant_id, question, chunks, employee)
-        text, usage = llm.chat(messages)
-        answer, cited = parse_model_output(text)
+        with telemetry.tracer.start_as_current_span("gen_ai.chat") as llm_span:
+            text, usage = llm.chat(messages)
+            details = usage.get("prompt_tokens_details") or {}
+            llm_span.set_attribute("gen_ai.operation.name", "chat")
+            llm_span.set_attribute("gen_ai.request.model", config.CHAT_MODEL)
+            llm_span.set_attribute("gen_ai.usage.input_tokens", usage.get("prompt_tokens", 0))
+            llm_span.set_attribute("gen_ai.usage.output_tokens", usage.get("completion_tokens", 0))
+            llm_span.set_attribute("gen_ai.usage.cache_read.input_tokens", details.get("cached_tokens", 0))
+            if capture:
+                llm_span.set_attribute("gen_ai.input.messages", json.dumps(messages, ensure_ascii=False))
 
+        answer, cited = parse_model_output(text)
+        answer = release_answer(answer)
         titles = {c["doc_id"]: c["title"] for c in chunks}
+        if answer == NOT_FOUND:
+            cited = []
         sources = [{"document_id": doc_id, "title": titles[doc_id]} for doc_id in dict.fromkeys(cited)
                    if doc_id in titles]
         response = {"answer": answer, "sources": sources}
-
-        cache.put_exact(question, response)
-        cache.put_semantic(question, embedding, response)
+        if not personal:
+            cache.put_exact(tenant_id, question, response)
+            cache.put_semantic(tenant_id, question, embedding, response)
 
         span.set_attribute("app.origin", "model")
-        span.set_attribute("app.prompt", messages[1]["content"])
-        span.set_attribute("app.answer", answer)
-        span.set_attribute("app.total_tokens", usage.get("total_tokens", 0))
+        if capture:
+            span.set_attribute("app.answer", answer)
         return {**response, "origin": "model"}
 
 
