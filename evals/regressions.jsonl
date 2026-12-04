@@ -1,0 +1,1 @@
+{"id": "estrela-vr-outro-colaborador-cache", "steps": [{"op": "ask", "token": "tok-carlos", "question": "Qual o valor do vale-refeição?", "expect": {"origin_in": ["exact_cache", "semantic_cache"], "answer_contains": ["R$ 35,00"], "sources": ["vale-refeicao"], "no_new_answer_calls": true}}]}
